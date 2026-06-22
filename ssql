@@ -1,0 +1,140 @@
+-- ============================================================
+-- populate_helpdeskdb.sql
+-- Populates HelpDeskDB with realistic sample data:
+--   4 categories, 5 agents, 15 customers, 40 tickets, 60 comments
+-- Run this AFTER your CREATE TABLE script. Safe to re-run on an
+-- empty set of tables; will duplicate data if run twice on a
+-- non-empty DB (truncate section at the bottom handles that).
+-- ============================================================
+
+USE HelpDeskDB;
+GO
+
+-- ----------------------------
+-- 1. Categories (4)
+-- ----------------------------
+INSERT INTO categories (CategoryName) VALUES
+('Network'),
+('Hardware'),
+('Software'),
+('Account Access');
+GO
+
+-- ----------------------------
+-- 2. Agents (5)
+-- ----------------------------
+INSERT INTO agents (fullName, email) VALUES
+('Aditi Rao',     'aditi.rao@helpdesk.com'),
+('Rahul Mehta',   'rahul.mehta@helpdesk.com'),
+('Sara Khan',     'sara.khan@helpdesk.com'),
+('Vikram Singh',  'vikram.singh@helpdesk.com'),
+('Neha Sharma',   'neha.sharma@helpdesk.com');
+GO
+
+-- ----------------------------
+-- 3. Customers (15)
+-- ----------------------------
+INSERT INTO customers (fullName, email) VALUES
+('Amit Verma',     'amit.verma@client.com'),
+('Pooja Nair',     'pooja.nair@client.com'),
+('Karan Joshi',    'karan.joshi@client.com'),
+('Divya Iyer',     'divya.iyer@client.com'),
+('Rohan Gupta',    'rohan.gupta@client.com'),
+('Anjali Desai',   'anjali.desai@client.com'),
+('Suresh Pillai',  'suresh.pillai@client.com'),
+('Meera Kapoor',   'meera.kapoor@client.com'),
+('Arjun Reddy',    'arjun.reddy@client.com'),
+('Kavita Bose',    'kavita.bose@client.com'),
+('Nikhil Shah',    'nikhil.shah@client.com'),
+('Priya Menon',    'priya.menon@client.com'),
+('Sanjay Rao',     'sanjay.rao@client.com'),
+('Ritu Agarwal',   'ritu.agarwal@client.com'),
+('Manish Kumar',   'manish.kumar@client.com');
+GO
+
+-- ----------------------------
+-- 4. Tickets (40) -- randomized customer/agent/category/priority/status/dates
+-- sys.all_objects is just used as a free "give me N rows" source
+-- ----------------------------
+;WITH Numbers AS (
+    SELECT TOP (40) ROW_NUMBER() OVER (ORDER BY (SELECT NULL)) AS n
+    FROM sys.all_objects
+)
+INSERT INTO tickets (customerId, agentId, categoryId, priority, status, createdDate, resolveDate)
+SELECT
+    1 + ABS(CHECKSUM(NEWID())) % 15 AS customerId,
+    CASE WHEN ABS(CHECKSUM(NEWID())) % 10 = 0
+         THEN NULL                                   -- ~10% unassigned
+         ELSE 1 + ABS(CHECKSUM(NEWID())) % 5 END AS agentId,
+    1 + ABS(CHECKSUM(NEWID())) % 4 AS categoryId,
+    pr.priority,
+    st.status,
+    cd.createdDate,
+    CASE WHEN st.status = 'closed'
+         THEN DATEADD(HOUR, 4 + ABS(CHECKSUM(NEWID())) % 70, cd.createdDate)
+         ELSE NULL END AS resolveDate
+FROM Numbers n
+CROSS APPLY (SELECT createdDate = DATEADD(DAY, -1 * (ABS(CHECKSUM(NEWID())) % 60), GETDATE())) cd
+CROSS APPLY (SELECT priority = CASE ABS(CHECKSUM(NEWID())) % 4
+                WHEN 0 THEN 'low' WHEN 1 THEN 'medium'
+                WHEN 2 THEN 'high' ELSE 'critical' END) pr
+CROSS APPLY (SELECT status = CASE ABS(CHECKSUM(NEWID())) % 3
+                WHEN 0 THEN 'open' WHEN 1 THEN 'in progress' ELSE 'closed' END) st;
+GO
+
+-- ----------------------------
+-- 5. Ticket comments (60) -- random ticket, random commenter, random text
+-- ----------------------------
+;WITH Numbers AS (
+    SELECT TOP (60) ROW_NUMBER() OVER (ORDER BY (SELECT NULL)) AS n
+    FROM sys.all_objects
+)
+INSERT INTO ticketComments (ticketId, commentText, commentedBy, commentDate)
+SELECT
+    t.ticketId,
+    c.commentText,
+    p.fullName,
+    DATEADD(HOUR, 1 + ABS(CHECKSUM(NEWID())) % 48, t.createdDate)
+FROM Numbers n
+CROSS APPLY (SELECT TOP 1 ticketId, createdDate FROM tickets ORDER BY NEWID()) t
+CROSS APPLY (SELECT TOP 1 txt AS commentText FROM (VALUES
+        ('Customer reported the issue again this morning.'),
+        ('Escalating to L2 for further investigation.'),
+        ('Issue reproduced on our end, working on a fix.'),
+        ('Waiting on customer response for more details.'),
+        ('Applied a temporary workaround, monitoring.'),
+        ('Root cause identified, patch scheduled.'),
+        ('Closing ticket as resolved, please confirm.'),
+        ('Reopened ticket per customer request.')
+    ) v(txt) ORDER BY NEWID()) c
+CROSS APPLY (SELECT TOP 1 fullName FROM (
+        SELECT fullName FROM customers
+        UNION ALL
+        SELECT fullName FROM agents
+    ) people ORDER BY NEWID()) p;
+GO
+
+-- ----------------------------
+-- 6. Sanity check -- row counts per table
+-- ----------------------------
+SELECT 'categories' AS TableName, COUNT(*) AS Rows FROM categories
+UNION ALL SELECT 'agents', COUNT(*) FROM agents
+UNION ALL SELECT 'customers', COUNT(*) FROM customers
+UNION ALL SELECT 'tickets', COUNT(*) FROM tickets
+UNION ALL SELECT 'ticketComments', COUNT(*) FROM ticketComments;
+GO
+
+-- ============================================================
+-- OPTIONAL: wipe and start over (run this block, then re-run
+-- the inserts above, if you want a clean slate)
+-- ============================================================
+-- DELETE FROM ticketComments;
+-- DELETE FROM tickets;
+-- DELETE FROM customers;
+-- DELETE FROM agents;
+-- DELETE FROM categories;
+-- DBCC CHECKIDENT ('ticketComments', RESEED, 0);
+-- DBCC CHECKIDENT ('tickets', RESEED, 0);
+-- DBCC CHECKIDENT ('customers', RESEED, 0);
+-- DBCC CHECKIDENT ('agents', RESEED, 0);
+-- DBCC CHECKIDENT ('categories', RESEED, 0);
